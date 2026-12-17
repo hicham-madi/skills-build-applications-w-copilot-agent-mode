@@ -34,12 +34,15 @@ export async function createActivity(input: unknown) {
   }
 
   const [user, team] = await Promise.all([
-    User.findById(userId).select('_id').lean(),
+    User.findById(userId).select('_id team').lean(),
     Team.findById(teamId).select('_id').lean(),
   ]);
 
   if (!user || !team) {
     throw Object.assign(new Error('Activity references a missing user or team'), { status: 404 });
+  }
+  if (!user.team || user.team.toString() !== team._id.toString()) {
+    throw Object.assign(new Error('User is not a member of the selected team'), { status: 400 });
   }
 
   return Activity.create({
@@ -94,15 +97,31 @@ export async function createTeam(input: unknown) {
     members: existingMembers.map((member) => member._id),
   });
 
-  for (const member of existingMembers) {
-    if (member.team && member.team.toString() !== team._id.toString()) {
-      await Team.updateOne({ _id: member.team }, { $pull: { members: member._id } });
+  try {
+    await Team.updateMany(
+      { _id: { $ne: team._id }, members: { $in: existingMembers.map((member) => member._id) } },
+      { $pull: { members: { $in: existingMembers.map((member) => member._id) } } },
+    );
+    await User.updateMany(
+      { _id: { $in: existingMembers.map((member) => member._id) } },
+      { $set: { team: team._id } },
+    );
+  } catch (error) {
+    await Team.updateMany(
+      { members: { $in: existingMembers.map((member) => member._id) } },
+      { $pull: { members: { $in: existingMembers.map((member) => member._id) } } },
+    );
+    await Team.deleteOne({ _id: team._id });
+    for (const member of existingMembers) {
+      if (member.team) {
+        await Team.updateOne({ _id: member.team }, { $addToSet: { members: member._id } });
+        await User.updateOne({ _id: member._id }, { $set: { team: member.team } });
+      } else {
+        await User.updateOne({ _id: member._id }, { $unset: { team: 1 } });
+      }
     }
+    throw error;
   }
-  await User.updateMany(
-    { _id: { $in: existingMembers.map((member) => member._id) } },
-    { $set: { team: team._id } },
-  );
 
   return team;
 }

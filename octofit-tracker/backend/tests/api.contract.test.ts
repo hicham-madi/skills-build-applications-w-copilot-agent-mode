@@ -41,6 +41,26 @@ describe('OctoFit API contract', () => {
       expect(response.status).toBeLessThan(500);
     }
     expect(await Activity.countDocuments()).toBe(0);
+    const negativeMinutes = await request(app).post('/api/activities').send({
+      userId: user._id.toString(),
+      teamId: team._id.toString(),
+      type: 'run',
+      minutes: -5,
+    });
+    expect(negativeMinutes.status).toBe(400);
+    const malformedJson = await request(app)
+      .post('/api/activities')
+      .set('content-type', 'application/json')
+      .send('{"minutes":');
+    expect(malformedJson.status).toBe(400);
+    const otherTeam = await Team.create({ name: 'Other team', mascot: 'Other', members: [] });
+    const mismatched = await request(app).post('/api/activities').send({
+      userId: user._id.toString(),
+      teamId: otherTeam._id.toString(),
+      type: 'run',
+      minutes: 30,
+    });
+    expect(mismatched.status).toBe(400);
     const created = await request(app).post('/api/activities').send({ userId: user._id.toString(), teamId: team._id.toString(), type: 'run', minutes: 30 });
     expect(created.status).toBe(201);
     const listed = await request(app).get('/api/activities');
@@ -62,6 +82,31 @@ describe('OctoFit API contract', () => {
     expect(listed.body.teams).toHaveLength(1);
     expect(listed.body.teams[0]).toMatchObject({ name: 'Octocats', mascot: 'Mona' });
     expect(listed.body.teams[0].members.map((id: string) => id.toString())).toContain(member._id.toString());
+  });
+  it('moves members out of their previous team when a team is created', async () => {
+    const member = await User.create({
+      name: 'Mona',
+      email: 'mona@example.com',
+      fitnessGoal: 'endurance',
+    });
+    const previousTeam = await Team.create({
+      name: 'Previous team',
+      mascot: 'Mona',
+      members: [member._id],
+    });
+    await User.updateOne({ _id: member._id }, { $set: { team: previousTeam._id } });
+
+    const created = await request(app).post('/api/teams').send({
+      name: 'Octocats',
+      mascot: 'Mona',
+      members: [member._id.toString()],
+    });
+    expect(created.status).toBe(201);
+
+    const moved = await User.findById(member._id).lean();
+    const retainedPreviousTeam = await Team.findById(previousTeam._id).lean();
+    expect(moved?.team?.toString()).toBe(created.body.team._id);
+    expect(retainedPreviousTeam?.members.map((id) => id.toString())).not.toContain(member._id.toString());
   });
   it('orders leaderboard entries by total points', async () => {
     const mona = await createUserAndTeam('Mona', 'mona@example.com', 'Mona', 'Octocats');

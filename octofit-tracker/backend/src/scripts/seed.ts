@@ -4,8 +4,8 @@ import { Activity, Team, User, Workout } from '../models/index.js';
 // Seed stable demo records without clearing data owned by the application.
 async function upsertDemoUser(name: string, email: string, teamId: InstanceType<typeof Team>['_id'], fitnessGoal: string) {
   const previousUser = await User.findOne({ email }).select('_id team');
-  if (previousUser?.team && previousUser.team.toString() !== teamId.toString()) {
-    await Team.updateOne({ _id: previousUser.team }, { $pull: { members: previousUser._id } });
+  if (previousUser) {
+    await Team.updateMany({ members: previousUser._id }, { $pull: { members: previousUser._id } });
   }
   const user = await User.findOneAndUpdate(
     { email },
